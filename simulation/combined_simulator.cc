@@ -10,32 +10,146 @@
 #include "ns3/mobility-module.h"
 #include "ns3/waypoint-mobility-model.h"
 #include "ns3/flow-monitor-module.h"   // FlowMonitor (throughput/delay/jitter/loss)
-#include "ns3/wifi-module.h"           // WifiHelper, WifiMacHelper, YansWifi*, Ssid
+#include "ns3/wifi-module.h"
 #include "mobility_methods.h"    
 #include "ns3/geographic-positions.h"
+#include "ns3/leo-orbit-node-helper.h"
 #include <fstream>
 #include <sstream>
 #include <string>
 
 using namespace ns3;
 
-NS_LOG_COMPONENT_DEFINE("TestSimulator");
+NS_LOG_COMPONENT_DEFINE("BCFerriesSim");
+
+void TrackServingSat(NodeContainer sats, Ptr<MobilityModel> ferry, Ptr<MobilityModel> relay)
+{
+    Vector f = ferry->GetPosition();
+    double best = 1e18;
+    Vector bestPos;
+    uint32_t bestIdx = 0;
+    for (uint32_t i = 0; i < sats.GetN(); ++i)
+    {
+        Vector s = sats.Get(i)->GetObject<MobilityModel>()->GetPosition();
+        double d = CalculateDistance(f, s);
+        if (d < best) { best = d; bestPos = s; bestIdx = i; }
+    }
+    relay->SetPosition(bestPos); // this is where we update the position of the satellites
+    // ECEF (metres) -> lat/lon (deg) + altitude (m)
+    Vector geo = GeographicPositions::CartesianToGeographicCoordinates(
+        bestPos, GeographicPositions::WGS84);
+    
+    // print satellite location
+    NS_LOG_UNCOND("t=" << Simulator::Now().GetSeconds() << " s"
+                  << " | sat #" << bestIdx
+                  << " | ecef(m) " << bestPos.x << ", " << bestPos.y << ", " << bestPos.z
+                  << " | lat/lon " << geo.x << ", " << geo.y
+                  << " | alt " << geo.z / 1000.0 << " km"
+                  << " | dist to ferry " << best / 1000.0 << " km");
+
+    Simulator::Schedule(Seconds(1), &TrackServingSat, sats, ferry, relay);
+}
+
+void
+ServerConnectionEstablished(Ptr<const ThreeGppHttpServer>, Ptr<Socket>)
+{
+    NS_LOG_INFO("Client has established a connection to the server.");
+}
+
+void
+MainObjectGenerated(uint32_t size)
+{
+    NS_LOG_INFO("Server generated a main object of " << size << " bytes.");
+}
+
+void
+EmbeddedObjectGenerated(uint32_t size)
+{
+    NS_LOG_INFO("Server generated an embedded object of " << size << " bytes.");
+}
+
+void
+ServerTx(Ptr<const Packet> packet)
+{
+    NS_LOG_INFO("Server sent a packet of " << packet->GetSize() << " bytes.");
+}
+
+void
+ClientRx(Ptr<const Packet> packet, const Address& address)
+{
+    NS_LOG_INFO("Client received a packet of " << packet->GetSize() << " bytes from " << address);
+}
+
+void
+ClientMainObjectReceived(Ptr<const ThreeGppHttpClient>, Ptr<const Packet> packet)
+{
+    Ptr<Packet> p = packet->Copy();
+    ThreeGppHttpHeader header;
+    p->RemoveHeader(header);
+    if (header.GetContentLength() == p->GetSize() &&
+        header.GetContentType() == ThreeGppHttpHeader::MAIN_OBJECT)
+    {
+        NS_LOG_INFO("Client has successfully received a main object of " << p->GetSize()
+                                                                         << " bytes.");
+    }
+    else
+    {
+        NS_LOG_INFO("Client failed to parse a main object. ");
+    }
+}
+
+void
+ClientEmbeddedObjectReceived(Ptr<const ThreeGppHttpClient>, Ptr<const Packet> packet)
+{
+    Ptr<Packet> p = packet->Copy();
+    ThreeGppHttpHeader header;
+    p->RemoveHeader(header);
+    if (header.GetContentLength() == p->GetSize() &&
+        header.GetContentType() == ThreeGppHttpHeader::EMBEDDED_OBJECT)
+    {
+        NS_LOG_INFO("Client has successfully received an embedded object of " << p->GetSize()
+                                                                              << " bytes.");
+    }
+    else
+    {
+        NS_LOG_INFO("Client failed to parse an embedded object. ");
+    }
+}
+
+void
+ClientPageReceived(Ptr<const ThreeGppHttpClient> client,
+                   const Time& time,
+                   uint32_t numObjects,
+                   uint32_t numBytes)
+{
+    NS_LOG_INFO("Client " << client << " has received a page that took " << time.As(Time::MS)
+                          << " ms to load with " << numObjects << " objects and " << numBytes
+                          << " bytes.");
+}
+
 
 int
 main(int argc, char* argv[])
 {
     std::string CSV_FILE_PATH = "scratch/ferry/van_to_vic.csv";
     int n = 1; // amount of user devices
-    std::string TRACE_CSV_FILE_PATH = "scratch/ferry/backhaul_trace_BCFIOS.csv" // path to the trace csv lives in processing folder on the repo
-
+    std::string TRACE_CSV_FILE_PATH = "scratch/ferry/backhaul_trace_BCFIOS.csv"; // path to the trace csv lives in processing folder on the repo
+    // int streamingRatio = 0.5 // percent of users that are streaming video content
+    // int browsingRatio = 0.4 // percent of users that are performing browsing/"light" network usage
+    // int notUsingRatio = 0.1 // percent of users with devices that are not using the Internet at any given time; placeholder value for reference
+    
     Time::SetResolution(Time::NS);
-
 
     CommandLine cmd(__FILE__);
     cmd.Parse(argc, argv);
 
     LogComponentEnable("UdpEchoClientApplication", LOG_LEVEL_INFO);
     LogComponentEnable("UdpEchoServerApplication", LOG_LEVEL_INFO);
+    LogComponentEnable("BCFerriesSim", (LogLevel)(LOG_PREFIX_FUNC | LOG_PREFIX_NODE | LOG_PREFIX_TIME | LOG_LEVEL_ALL));
+    LogComponentEnable("TgaxVideoTraffic", (LogLevel)(LOG_PREFIX_FUNC | LOG_PREFIX_NODE | LOG_PREFIX_TIME | LOG_LEVEL_INFO));
+    LogComponentEnable("PacketSink", (LogLevel)(LOG_PREFIX_FUNC | LOG_PREFIX_NODE | LOG_PREFIX_TIME | LOG_LEVEL_INFO));
+    LogComponentEnable("ThreeGppHttpClient", (LogLevel)(LOG_PREFIX_FUNC | LOG_PREFIX_NODE | LOG_PREFIX_TIME | LOG_LEVEL_ALL));
+    LogComponentEnable("ThreeGppHttpServer", (LogLevel)(LOG_PREFIX_FUNC | LOG_PREFIX_NODE | LOG_PREFIX_TIME | LOG_LEVEL_ALL));
 
     NodeContainer ferry;
     ferry.Create(1); // Create ferry node
@@ -77,16 +191,21 @@ main(int argc, char* argv[])
         &PrintFerryPosition,
         ferry.Get(0));
 
+    
+    LeoOrbitNodeHelper orbit(Seconds(0)); // container of LEO nodes with LEO positions
+    NodeContainer sats = orbit.CreateNodesAndInstallMobility(LeoOrbitalShell(550, 53, 72, 22)); // Create satellite nodes and install orbital mobility
+    // latitude in km (550), inclination in degrees (53), number of orbital planes (72), satellites per plane (22)
+
     NodeContainer staNode, apNode, serverNode, groundStationNode;
     staNode.Create(n); // container of (multiple) user nodes
     apNode.Create(1); // represents on-board access point (AP)
     serverNode.Create(1); // represents a satellite
     groundStationNode.Create(1); // represents a Starlink/LEO ground station
-
+    
     // fixed spots on the boat, relative to the boat's center.
     // list allocator hands them out in install order: router first, then user
     Ptr<ListPositionAllocator> onFerry = CreateObject<ListPositionAllocator>();
-    onFerry->Add(Vector(0, 0, 3));   // router/dish up on the cabin roof (vibes, do we even want this)
+    onFerry->Add(Vector(0, 0, 3));   // router/dish up on the cabin roof (vibes, do we even want this) (realistically there would be multiple routers, on different floors of the ferry?)
     onFerry->Add(Vector(4, 0, 1));   // user 4 m away on deck (this is also vibes)
 
     GroupMobilityHelper ferryMobility;
@@ -96,7 +215,14 @@ main(int argc, char* argv[])
 
     ferryMobility.Install(apNode);    // first allocator entry
     ferryMobility.Install(staNode);   // second entry
-    // serverNode: insert satellite mobility here?
+
+    // satellite mobility:
+    MobilityHelper mh;
+    mh.SetMobilityModel("ns3::ConstantPositionMobilityModel"); // constant, but we update the constant position as we go
+    mh.Install(serverNode);
+    Ptr<MobilityModel> relay = serverNode.Get(0)->GetObject<MobilityModel>();
+
+    Simulator::ScheduleNow(&TrackServingSat, sats, fM, relay); // how the position of the satellite is updated 
 
     // groundStation mobility: constant position in Seattle
     // lat, lon in degrees, altitude in metres, returns ECEF x,y,z in metres
@@ -185,30 +311,79 @@ main(int argc, char* argv[])
     Ipv4InterfaceContainer gnIf = addr.Assign(gnDevs); // index 0 = satellite side, index 1 = ground side
 
     Ipv4GlobalRoutingHelper::PopulateRoutingTables();   // lets the AP forward between subnets
+    
 
-    // ---------- server ----------
-    // echo server listens on udp port 9 and sends back whatever it receives
-    UdpEchoServerHelper echoServer(9);
+    // Network usage assumptions:
+    // # of people on board ferry: QoNW capacity: 1,332, Spirits capacity: 2,100, so range of 1 (theoretical) - 2,100 with a rough rough avg of 1,715 [citation]
+    // (vehicle capacity utilization 2025 FY T-SB: 81.7%) [citation]
+    // % consistent Internet users: >90% of people
+    // Of users, split of usage type/level: more than 50% of plane passengers (all passengers!) use the provided wi-fi service to stream video [citation 2022] ; let's say this includes short-form video
+    // let's say that 40% of passengers will be doing light browsing (email/internet)
 
-    // install on the "internet" node (the far side of the satellite link)
-    ApplicationContainer serverApps = echoServer.Install(groundStationNode.Get(0));
-    serverApps.Start(Seconds(1));
-    serverApps.Stop(Seconds(20));
+    // Video streaming simulation set-up:
 
-    // ---------- client ----------
-    // target = ground's ip on the 10.1.3.x subnet (index 1 = ground end of the p2p link,
-    // index 0 would be the satellite's side), port 9 to match the server
-    UdpEchoClientHelper echoClient(gnIf.GetAddress(1), 9);
-    echoClient.SetAttribute("MaxPackets", UintegerValue(10));   // total packets to send
-    echoClient.SetAttribute("Interval", TimeValue(Seconds(1))); // gap between packets
-    echoClient.SetAttribute("PacketSize", UintegerValue(1024)); // payload bytes per packet
+    // Configure video application with BV3 (6 Mbps) profile
+    // ApplicationHelper sourceHelper(TgaxVideoTraffic::GetTypeId());
+    // sourceHelper.SetAttribute("Protocol", TypeIdValue(UdpSocketFactory::GetTypeId()));
+    // sourceHelper.SetAttribute("Remote", AddressValue(InetSocketAddress(Ipv4Address("10.0.0.2"), 5000)));
+    // sourceHelper.SetAttribute("TrafficModelClassIdentifier", StringValue("BV3"));
 
-    // install on the wifi station
-    ApplicationContainer clientApps = echoClient.Install(staNode);
+    // // source: server part of video
+    // auto sourceApps = sourceHelper.Install(groundStationNode.Get(0));
+    // sourceApps.Start(Seconds(1.0));
+    // sourceApps.Stop(Seconds(900));
+
+    // // receiver: client part of video
+    // PacketSinkHelper sinkHelper("ns3::UdpSocketFactory", InetSocketAddress(gnIf.GetAddress(1), 5000));
+    // auto sinkApps = sinkHelper.Install(staNode);
+    // sinkApps.Start(Seconds(3.0));
+    // sinkApps.Stop(Seconds(900));
+
+    // HTTP: web browsing traffic simulation:
+    // note: both server and client need to share the same address
+
+    // Create HTTP server helper
+    ThreeGppHttpServerHelper serverHelper(gnIf.GetAddress(1)); // recall that index 1 represents the ground side
+
+    // Install HTTP server
+    ApplicationContainer serverApps = serverHelper.Install(groundStationNode.Get(0));
+    Ptr<ThreeGppHttpServer> httpServer = serverApps.Get(0)->GetObject<ThreeGppHttpServer>();
+
+    // Example of connecting to the trace sources
+    httpServer->TraceConnectWithoutContext("ConnectionEstablished",
+                                           MakeCallback(&ServerConnectionEstablished));
+    httpServer->TraceConnectWithoutContext("MainObject", MakeCallback(&MainObjectGenerated));
+    httpServer->TraceConnectWithoutContext("EmbeddedObject",
+                                           MakeCallback(&EmbeddedObjectGenerated));
+    httpServer->TraceConnectWithoutContext("Tx", MakeCallback(&ServerTx));
+
+    // Setup HTTP variables for the server
+    PointerValue varPtr;
+    httpServer->GetAttribute("Variables", varPtr);
+    Ptr<ThreeGppHttpVariables> httpVariables = varPtr.Get<ThreeGppHttpVariables>();
+    httpVariables->SetMainObjectSizeMean(102400);  // 100kB
+    httpVariables->SetMainObjectSizeStdDev(40960); // 40kB
+
+    // Create HTTP client helper
+    ThreeGppHttpClientHelper clientHelper(gnIf.GetAddress(1));
+
+    // Install HTTP client
+    ApplicationContainer clientApps = clientHelper.Install(staNode);
+    Ptr<ThreeGppHttpClient> httpClient = clientApps.Get(0)->GetObject<ThreeGppHttpClient>();
+
+    // Example of connecting to the trace sources
+    httpClient->TraceConnectWithoutContext("RxMainObject", MakeCallback(&ClientMainObjectReceived));
+    httpClient->TraceConnectWithoutContext("RxEmbeddedObject",
+                                           MakeCallback(&ClientEmbeddedObjectReceived));
+    httpClient->TraceConnectWithoutContext("Rx", MakeCallback(&ClientRx));
+    httpClient->TraceConnectWithoutContext("RxPage", MakeCallback(&ClientPageReceived));
+
+    // Stop browsing after given amount of seconds
     clientApps.Start(Seconds(3));    // wait for wifi association, any earlier packets get dropped
-    clientApps.Stop(Seconds(900));
+    clientApps.Stop(Seconds(800));
 
     Simulator::Stop(Seconds(800));
+
     Simulator::Run();
     Simulator::Destroy();
 
