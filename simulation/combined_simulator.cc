@@ -12,6 +12,7 @@
 #include "ns3/flow-monitor-module.h"   // FlowMonitor (throughput/delay/jitter/loss)
 #include "ns3/wifi-module.h"           // WifiHelper, WifiMacHelper, YansWifi*, Ssid
 #include "mobility_methods.h"    
+#include "ns3/geographic-positions.h"
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -75,10 +76,11 @@ main(int argc, char* argv[])
         &PrintFerryPosition,
         ferry.Get(0));
 
-    NodeContainer staNode, apNode, serverNode;
-    staNode.Create(n); 
+    NodeContainer staNode, apNode, serverNode, groundStationNode;
+    staNode.Create(n); // container of (multiple) user nodes
     apNode.Create(1); // represents on-board access point (AP)
     serverNode.Create(1); // represents a satellite
+    groundStationNode.Create(1); // represents a Starlink/LEO ground station
 
     // fixed spots on the boat, relative to the boat's center.
     // list allocator hands them out in install order: router first, then user
@@ -95,6 +97,15 @@ main(int argc, char* argv[])
     ferryMobility.Install(staNode);   // second entry
     // serverNode: insert satellite mobility here?
 
+    // groundStation mobility: constant position in Seattle
+    // lat, lon in degrees, altitude in metres, returns ECEF x,y,z in metres
+    Vector seattle = GeographicPositions::GeographicToCartesianCoordinates(
+        47.6062, -122.3321, 50.0, GeographicPositions::WGS84);
+
+    MobilityHelper gsMobility;
+    gsMobility.SetMobilityModel("ns3::ConstantPositionMobilityModel");
+    gsMobility.Install(groundStationNode);                       
+    groundStationNode.Get(0)->GetObject<MobilityModel>()->SetPosition(seattle);
 
     // Check the ferry position at different simulation times.
     Simulator::Schedule(
@@ -117,7 +128,6 @@ main(int argc, char* argv[])
         &PrintFerryPosition,
         apNode.Get(0));
 
-
     // segment 1: wifi (user device <-> router)
     WifiHelper wifi;
     wifi.SetStandard(WIFI_STANDARD_80211ac);
@@ -132,22 +142,34 @@ main(int argc, char* argv[])
     NetDeviceContainer apWifiDev = wifi.Install(phy, mac, apNode);
 
     // segment 2: "satellite" (router <-> server)
-    // this is a vibes-based satellite
+    // this is a vibes-based satellite (for now)
+    // this should be the main bottleneck between all the links
     PointToPointHelper sat;
     sat.SetDeviceAttribute("DataRate", StringValue("100Mbps"));
     sat.SetChannelAttribute("Delay", StringValue("100ms")); //latency between router and satellite
     NetDeviceContainer satDevs = sat.Install(apNode.Get(0), serverNode.Get(0)); //since apNode and serverNode are containers of 1 node, index into the container and grab the nodes, then connect them with a channel
 
-    // stack + two subnets, one per link
+    // segment 3: groundnode to satellite link
+    PointToPointHelper gn;
+    gn.SetDeviceAttribute("DataRate", StringValue("100Mbps"));
+    gn.SetChannelAttribute("Delay", StringValue("10ms")); //latency between satellite and groundnode
+    NetDeviceContainer gnDevs = gn.Install(serverNode.Get(0), groundStationNode.Get(0)); //since apNode and serverNode are containers of 1 node, index into the container and grab the nodes, then connect them with a channel
+
+    // stack + three subnets, one per link
     InternetStackHelper stack;
-    stack.Install(staNode); stack.Install(apNode); stack.Install(serverNode);
+    stack.Install(staNode); stack.Install(apNode); stack.Install(serverNode); stack.Install(groundStationNode);
 
     Ipv4AddressHelper addr;
+    
     addr.SetBase("10.1.1.0", "255.255.255.0"); // subnet for the user devices and router; room for 256 addresses
     Ipv4InterfaceContainer staIf = addr.Assign(staDev); // assign to user devices
     addr.Assign(apWifiDev); // assign next free address in same subnet to router (-1 address)
+
     addr.SetBase("10.1.2.0", "255.255.255.0"); // start a new subnet
     Ipv4InterfaceContainer srvIf = addr.Assign(satDevs); // assign to router and satellite
+
+    addr.SetBase("10.1.3.0", "255.255.255.0"); // third subnet for the satellite <-> ground link
+    Ipv4InterfaceContainer gnIf = addr.Assign(gnDevs); // index 0 = satellite side, index 1 = ground side
 
     Ipv4GlobalRoutingHelper::PopulateRoutingTables();   // lets the AP forward between subnets
 
@@ -156,14 +178,14 @@ main(int argc, char* argv[])
     UdpEchoServerHelper echoServer(9);
 
     // install on the "internet" node (the far side of the satellite link)
-    ApplicationContainer serverApps = echoServer.Install(serverNode.Get(0));
-    serverApps.Start(Seconds(1));    // up before any client sends
-    serverApps.Stop(Seconds(20));    // must be >= client stop time
+    ApplicationContainer serverApps = echoServer.Install(groundStationNode.Get(0));
+    serverApps.Start(Seconds(1));
+    serverApps.Stop(Seconds(20));
 
     // ---------- client ----------
-    // target = server's ip on the sat subnet (index 1 = server end of the p2p link,
-    // index 0 would be the router's side), port 9 to match the server
-    UdpEchoClientHelper echoClient(srvIf.GetAddress(1), 9);
+    // target = ground's ip on the 10.1.3.x subnet (index 1 = ground end of the p2p link,
+    // index 0 would be the satellite's side), port 9 to match the server
+    UdpEchoClientHelper echoClient(gnIf.GetAddress(1), 9);
     echoClient.SetAttribute("MaxPackets", UintegerValue(10));   // total packets to send
     echoClient.SetAttribute("Interval", TimeValue(Seconds(1))); // gap between packets
     echoClient.SetAttribute("PacketSize", UintegerValue(1024)); // payload bytes per packet
@@ -173,7 +195,7 @@ main(int argc, char* argv[])
     clientApps.Start(Seconds(3));    // wait for wifi association, any earlier packets get dropped
     clientApps.Stop(Seconds(900));
 
-    Simulator::Stop(Seconds(900));
+    Simulator::Stop(Seconds(800));
     Simulator::Run();
     Simulator::Destroy();
 
