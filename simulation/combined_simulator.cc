@@ -26,6 +26,7 @@ main(int argc, char* argv[])
 {
     std::string CSV_FILE_PATH = "scratch/ferry/van_to_vic.csv";
     int n = 1; // amount of user devices
+    std::string TRACE_CSV_FILE_PATH = "scratch/ferry/backhaul_trace_BCFIOS.csv" // path to the trace csv lives in processing folder on the repo
 
     Time::SetResolution(Time::NS);
 
@@ -148,6 +149,18 @@ main(int argc, char* argv[])
     sat.SetDeviceAttribute("DataRate", StringValue("100Mbps"));
     sat.SetChannelAttribute("Delay", StringValue("100ms")); //latency between router and satellite
     NetDeviceContainer satDevs = sat.Install(apNode.Get(0), serverNode.Get(0)); //since apNode and serverNode are containers of 1 node, index into the container and grab the nodes, then connect them with a channel
+
+    // pointers reference the existing devices in satDevs
+    // backhaul links constrain the network based on the measured throughput traces and update with simulation time
+    Ptr<PointToPointNetDevice> apBackhaulDevice = DynamicCast<PointToPointNetDevice>(satDevs.Get(0)); // the backhaul interface attached to the onboard AP
+    Ptr<PointToPointNetDevice> serverDevice = DynamicCast<PointToPointNetDevice>(satDevs.Get(1)); // the backhaul interface attached to the remote server
+
+    // load measured backhaul throughput traces and schedule DataRate updates on the backhaul devices throughout the simulation
+    LoadBackhaulTrace(
+    TRACE_CSV_FILE_PATH,
+    apBackhaulDevice,
+    serverDevice
+    );
 
     // segment 3: groundnode to satellite link
     PointToPointHelper gn;

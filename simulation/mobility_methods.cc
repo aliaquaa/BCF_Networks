@@ -80,3 +80,97 @@ PrintFerryPosition(Ptr<Node> node)
         << position.z
     );
 }
+
+// the CSV is expected to contain time, direction and throughput columns
+// each measurement is scheduled as an ns-3 simulation event so that the link DataRate changes at the corresponding simulation time
+// NOTE: the first trace doesn't begin until time 1248 in the track
+void LoadBackhaulTrace(const std::string& filename,
+                       ns3::Ptr<ns3::PointToPointNetDevice> routerDevice,
+                       ns3::Ptr<ns3::PointToPointNetDevice> serverDevice)
+{
+    std::ifstream file(filename);
+
+    if (!file.is_open())
+    {
+        std::cerr << "Could not open backhaul trace: "
+                  << filename << std::endl;
+        return;
+    }
+
+    std::string line;
+
+    // Skip CSV header
+    std::getline(file, line);
+
+    while (std::getline(file, line))
+    {
+        std::stringstream ss(line);
+
+        std::string timeStr;
+        std::string direction; // up or down
+        std::string throughputStr;
+
+        // Read only the first three columns
+        std::getline(ss, timeStr, ',');
+        std::getline(ss, direction, ',');
+        std::getline(ss, throughputStr, ',');
+
+        if (timeStr.empty() ||
+            direction.empty() ||
+            throughputStr.empty())
+        {
+            continue;
+        }
+
+        double timeSeconds = std::stod(timeStr);
+        double throughputMbps = std::stod(throughputStr);
+
+        // Convert Mbps to bits per second
+        uint64_t rateBps =
+            static_cast<uint64_t>(throughputMbps * 1e6);
+
+        DataRate rate(rateBps);
+
+        if (direction == "upload")
+        {
+            // Ferry access point -> Internet server
+            Simulator::Schedule(
+                Seconds(timeSeconds),
+                [routerDevice, rate]()
+                {
+                    routerDevice->SetDataRate(rate); // set the datarate based on trace
+                    // prints the update
+                    std::cout << "[ferry access point DataRate Update] "
+                            << Simulator::Now().GetSeconds() << " s"
+                            << " | UPLOAD at AP"
+                            << " | DataRate = "
+                            << rate.GetBitRate() / 1e6
+                            << " Mbps"
+                            << std::endl;
+                });
+        }
+        else if (direction == "download")
+        {
+            // Internet server -> ferry router/ap
+            Simulator::Schedule(
+                Seconds(timeSeconds),
+                [serverDevice, rate]()
+                {
+                    serverDevice->SetDataRate(rate);
+
+                    std::cout << "[ServerDevice DataRate Update] "
+                            << Simulator::Now().GetSeconds() << " s"
+                            << " | DOWNLOAD at server"
+                            << " | DataRate = "
+                            << rate.GetBitRate() / 1e6
+                            << " Mbps"
+                            << std::endl;
+                });
+        }
+    }
+
+    file.close();
+
+    std::cout << "Loaded backhaul trace: "
+              << filename << std::endl;
+}
