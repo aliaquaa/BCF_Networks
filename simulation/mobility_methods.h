@@ -19,4 +19,13 @@ void LoadFerryWaypoints(ns3::Ptr<ns3::WaypointMobilityModel> mobility,
  */
 void PrintFerryPosition(ns3::Ptr<ns3::Node> node);
 
+/**
+ * Load the backhaul throughput traces from a CSV file and schedule
+ * data-rate updates on the router and server devices.
+ **/
+void LoadBackhaulTrace(const std::string& filename,
+                       ns3::Ptr<ns3::PointToPointNetDevice> routerDevice,
+                       ns3::Ptr<ns3::PointToPointNetDevice> serverDevice);
+
+
 #endif // FERRY_MOBILITY_H
