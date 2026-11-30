@@ -127,16 +127,33 @@ ClientPageReceived(Ptr<const ThreeGppHttpClient> client,
                           << " bytes.");
 }
 
+void StratifyNodes(const double* fractions, int nGroups,
+                   const NodeContainer& all, NodeContainer* out)
+{
+    uint32_t start = 0;
+    double sum = 0;
+    for (int g = 0; g < nGroups; ++g)
+    {
+        sum += fractions[g];
+        uint32_t end = sum * all.GetN() + 0.5;
+        for (uint32_t i = start; i < end; ++i)
+        {
+            out[g].Add(all.Get(i));
+        }
+        start = end;
+    }
+}
 
 int
 main(int argc, char* argv[])
 {
     std::string CSV_FILE_PATH = "scratch/ferry/van_to_vic.csv";
-    int n = 1; // amount of user devices
+    int n = 10; // amount of user devices
     std::string TRACE_CSV_FILE_PATH = "scratch/ferry/backhaul_trace_BCFIOS.csv"; // path to the trace csv lives in processing folder on the repo
-    // int streamingRatio = 0.5 // percent of users that are streaming video content
-    // int browsingRatio = 0.4 // percent of users that are performing browsing/"light" network usage
-    // int notUsingRatio = 0.1 // percent of users with devices that are not using the Internet at any given time; placeholder value for reference
+    double streamingRatio = 0.5; // percent of users that are streaming video content
+    double browsingRatio = 0.4; // percent of users that are performing browsing/"light" network usage
+    double notUsingRatio = 0.1; // percent of users with devices that are not using the Internet at any given time
+    double internetUserTypePercentages[3] = { streamingRatio, browsingRatio, notUsingRatio };
     
     Time::SetResolution(Time::NS);
 
@@ -198,6 +215,10 @@ main(int argc, char* argv[])
 
     NodeContainer staNode, apNode, serverNode, groundStationNode;
     staNode.Create(n); // container of (multiple) user nodes
+
+    NodeContainer groups[3]; 
+    StratifyNodes(internetUserTypePercentages, 3, staNode, groups);
+
     apNode.Create(1); // represents on-board access point (AP)
     serverNode.Create(1); // represents a satellite
     groundStationNode.Create(1); // represents a Starlink/LEO ground station
@@ -323,21 +344,21 @@ main(int argc, char* argv[])
     // Video streaming simulation set-up:
 
     // Configure video application with BV3 (6 Mbps) profile
-    // ApplicationHelper sourceHelper(TgaxVideoTraffic::GetTypeId());
-    // sourceHelper.SetAttribute("Protocol", TypeIdValue(UdpSocketFactory::GetTypeId()));
-    // sourceHelper.SetAttribute("Remote", AddressValue(InetSocketAddress(Ipv4Address("10.0.0.2"), 5000)));
-    // sourceHelper.SetAttribute("TrafficModelClassIdentifier", StringValue("BV3"));
+    ApplicationHelper sourceHelper(TgaxVideoTraffic::GetTypeId());
+    sourceHelper.SetAttribute("Protocol", TypeIdValue(UdpSocketFactory::GetTypeId()));
+    sourceHelper.SetAttribute("Remote", AddressValue(InetSocketAddress(Ipv4Address("10.0.0.2"), 5000)));
+    sourceHelper.SetAttribute("TrafficModelClassIdentifier", StringValue("BV3"));
 
-    // // source: server part of video
-    // auto sourceApps = sourceHelper.Install(groundStationNode.Get(0));
-    // sourceApps.Start(Seconds(1.0));
-    // sourceApps.Stop(Seconds(900));
+    // source: server part of video
+    auto sourceApps = sourceHelper.Install(groundStationNode.Get(0));
+    sourceApps.Start(Seconds(1.0));
+    sourceApps.Stop(Seconds(900));
 
-    // // receiver: client part of video
-    // PacketSinkHelper sinkHelper("ns3::UdpSocketFactory", InetSocketAddress(gnIf.GetAddress(1), 5000));
-    // auto sinkApps = sinkHelper.Install(staNode);
-    // sinkApps.Start(Seconds(3.0));
-    // sinkApps.Stop(Seconds(900));
+    // receiver: client part of video
+    PacketSinkHelper sinkHelper("ns3::UdpSocketFactory", InetSocketAddress(gnIf.GetAddress(1), 5000));
+    auto sinkApps = sinkHelper.Install(groups[1]); // group of users delegated to watching videos
+    sinkApps.Start(Seconds(3.0));
+    sinkApps.Stop(Seconds(900));
 
     // HTTP: web browsing traffic simulation:
     // note: both server and client need to share the same address
@@ -368,7 +389,7 @@ main(int argc, char* argv[])
     ThreeGppHttpClientHelper clientHelper(gnIf.GetAddress(1));
 
     // Install HTTP client
-    ApplicationContainer clientApps = clientHelper.Install(staNode);
+    ApplicationContainer clientApps = clientHelper.Install(groups[0]); //group of users delegated to web browsing
     Ptr<ThreeGppHttpClient> httpClient = clientApps.Get(0)->GetObject<ThreeGppHttpClient>();
 
     // Example of connecting to the trace sources
