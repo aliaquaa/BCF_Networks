@@ -11,7 +11,8 @@
 #include "ns3/waypoint-mobility-model.h"
 #include "ns3/flow-monitor-module.h"   // FlowMonitor (throughput/delay/jitter/loss)
 #include "ns3/wifi-module.h"
-#include "mobility_methods.h"    
+#include "mobility_methods.h"
+#include "http_traffic_logging.h"   
 #include "ns3/geographic-positions.h"
 #include "ns3/leo-orbit-node-helper.h"
 #include <fstream>
@@ -48,83 +49,6 @@ void TrackServingSat(NodeContainer sats, Ptr<MobilityModel> ferry, Ptr<MobilityM
                   << " | dist to ferry " << best / 1000.0 << " km");
 
     Simulator::Schedule(Seconds(1), &TrackServingSat, sats, ferry, relay);
-}
-
-void
-ServerConnectionEstablished(Ptr<const ThreeGppHttpServer>, Ptr<Socket>)
-{
-    NS_LOG_INFO("Client has established a connection to the server.");
-}
-
-void
-MainObjectGenerated(uint32_t size)
-{
-    NS_LOG_INFO("Server generated a main object of " << size << " bytes.");
-}
-
-void
-EmbeddedObjectGenerated(uint32_t size)
-{
-    NS_LOG_INFO("Server generated an embedded object of " << size << " bytes.");
-}
-
-void
-ServerTx(Ptr<const Packet> packet)
-{
-    NS_LOG_INFO("Server sent a packet of " << packet->GetSize() << " bytes.");
-}
-
-void
-ClientRx(Ptr<const Packet> packet, const Address& address)
-{
-    NS_LOG_INFO("Client received a packet of " << packet->GetSize() << " bytes from " << address);
-}
-
-void
-ClientMainObjectReceived(Ptr<const ThreeGppHttpClient>, Ptr<const Packet> packet)
-{
-    Ptr<Packet> p = packet->Copy();
-    ThreeGppHttpHeader header;
-    p->RemoveHeader(header);
-    if (header.GetContentLength() == p->GetSize() &&
-        header.GetContentType() == ThreeGppHttpHeader::MAIN_OBJECT)
-    {
-        NS_LOG_INFO("Client has successfully received a main object of " << p->GetSize()
-                                                                         << " bytes.");
-    }
-    else
-    {
-        NS_LOG_INFO("Client failed to parse a main object. ");
-    }
-}
-
-void
-ClientEmbeddedObjectReceived(Ptr<const ThreeGppHttpClient>, Ptr<const Packet> packet)
-{
-    Ptr<Packet> p = packet->Copy();
-    ThreeGppHttpHeader header;
-    p->RemoveHeader(header);
-    if (header.GetContentLength() == p->GetSize() &&
-        header.GetContentType() == ThreeGppHttpHeader::EMBEDDED_OBJECT)
-    {
-        NS_LOG_INFO("Client has successfully received an embedded object of " << p->GetSize()
-                                                                              << " bytes.");
-    }
-    else
-    {
-        NS_LOG_INFO("Client failed to parse an embedded object. ");
-    }
-}
-
-void
-ClientPageReceived(Ptr<const ThreeGppHttpClient> client,
-                   const Time& time,
-                   uint32_t numObjects,
-                   uint32_t numBytes)
-{
-    NS_LOG_INFO("Client " << client << " has received a page that took " << time.As(Time::MS)
-                          << " ms to load with " << numObjects << " objects and " << numBytes
-                          << " bytes.");
 }
 
 void StratifyNodes(const double* fractions, int nGroups,
