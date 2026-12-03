@@ -23,5 +23,13 @@ void ClientPageReceived(ns3::Ptr<const ns3::ThreeGppHttpClient> client,
                    uint32_t numObjects,
                    uint32_t numBytes);
 
+extern std::ofstream embeddedObjectRxLog;
+extern std::ofstream pageReceivedLog;
+extern std::ofstream embeddedObjectGeneratedLog;
+extern std::ofstream clientRxLog;
+extern std::ofstream satelliteLog;
+extern std::ofstream mainObjectGeneratedLog;
+extern std::ofstream mainObjectRxLog;
+extern std::ofstream serverTxLog;
 
 #endif // HTTP_LOGGING_H

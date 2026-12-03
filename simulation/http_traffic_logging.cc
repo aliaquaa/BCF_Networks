@@ -7,6 +7,16 @@ using namespace ns3;
 
 NS_LOG_COMPONENT_DEFINE("HttpTrafficLogging");
 
+// CSV output files for simulation event logging
+std::ofstream satelliteLog;
+std::ofstream mainObjectGeneratedLog;
+std::ofstream embeddedObjectGeneratedLog;
+std::ofstream serverTxLog;
+std::ofstream clientRxLog;
+std::ofstream mainObjectRxLog;
+std::ofstream embeddedObjectRxLog;
+std::ofstream pageReceivedLog;
+
 void
 ServerConnectionEstablished(Ptr<const ThreeGppHttpServer>, Ptr<Socket>)
 {
@@ -23,18 +33,28 @@ void
 EmbeddedObjectGenerated(uint32_t size)
 {
     NS_LOG_INFO("Server generated an embedded object of " << size << " bytes.");
+    embeddedObjectGeneratedLog << Simulator::Now().GetSeconds()
+                    << "," << size << "\n";
 }
 
 void
 ServerTx(Ptr<const Packet> packet)
 {
     NS_LOG_INFO("Server sent a packet of " << packet->GetSize() << " bytes.");
+    serverTxLog << Simulator::Now().GetSeconds()
+        << "," << packet->GetSize() << "\n";
 }
 
 void
 ClientRx(Ptr<const Packet> packet, const Address& address)
 {
     NS_LOG_INFO("Client received a packet of " << packet->GetSize() << " bytes from " << address);
+    std::ostringstream addressString;
+    addressString << address;
+
+    clientRxLog << Simulator::Now().GetSeconds()
+                << "," << packet->GetSize()
+                << "," << addressString.str() << "\n";
 }
 
 void
@@ -48,6 +68,8 @@ ClientMainObjectReceived(Ptr<const ThreeGppHttpClient>, Ptr<const Packet> packet
     {
         NS_LOG_INFO("Client has successfully received a m object of " << p->GetSize()
                                                                          << " bytes.");
+        mainObjectRxLog << Simulator::Now().GetSeconds()
+            << "," << packet->GetSize() << "\n";
     }
     else
     {
@@ -66,6 +88,8 @@ ClientEmbeddedObjectReceived(Ptr<const ThreeGppHttpClient>, Ptr<const Packet> pa
     {
         NS_LOG_INFO("Client has successfully received an embedded object of " << p->GetSize()
                                                                               << " bytes.");
+       embeddedObjectRxLog << Simulator::Now().GetSeconds()
+                << "," << p->GetSize() << "\n";
     }
     else
     {
@@ -82,4 +106,8 @@ ClientPageReceived(Ptr<const ThreeGppHttpClient> client,
     NS_LOG_INFO("Client " << client << " has received a page that took " << time.As(Time::MS)
                           << " ms to load with " << numObjects << " objects and " << numBytes
                           << " bytes.");
+    pageReceivedLog << Simulator::Now().GetSeconds()
+            << "," << time.GetMilliSeconds()
+            << "," << numObjects
+            << "," << numBytes << "\n";
 }

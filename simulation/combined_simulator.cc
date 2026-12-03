@@ -48,6 +48,17 @@ void TrackServingSat(NodeContainer sats, Ptr<MobilityModel> ferry, Ptr<MobilityM
                   << " | alt " << geo.z / 1000.0 << " km"
                   << " | dist to ferry " << best / 1000.0 << " km");
 
+    // sat log info to csv - not currently being used for plots, but could be mapped?
+    satelliteLog << Simulator::Now().GetSeconds() << "," // log satellite positions into csv
+        << bestIdx << ","
+        << bestPos.x << ","
+        << bestPos.y << ","
+        << bestPos.z << ","
+        << geo.x << ","
+        << geo.y << ","
+        << geo.z / 1000.0 << ","
+        << best / 1000.0 << "\n";
+
     Simulator::Schedule(Seconds(1), &TrackServingSat, sats, ferry, relay);
 }
 
@@ -68,9 +79,38 @@ void StratifyNodes(const double* fractions, int nGroups,
     }
 }
 
+// define csv output for logs
+void create_csv_logs(){
+    satelliteLog.open("scratch/ferry/serving_satellite.csv");
+    embeddedObjectGeneratedLog.open("scratch/ferry/http_embedded_objects_generated.csv");
+    serverTxLog.open("scratch/ferry/http_server_tx.csv");
+    clientRxLog.open("scratch/ferry/http_client_rx.csv");
+    mainObjectRxLog.open("scratch/ferry/http_main_object_rx.csv");
+    embeddedObjectRxLog.open("scratch/ferry/http_embedded_object_rx.csv");
+    pageReceivedLog.open("scratch/ferry/http_page_received.csv");
+
+    satelliteLog << "time_s,satellite_index,"
+                << "ecef_x_m,ecef_y_m,ecef_z_m,"
+                << "latitude,longitude,altitude_km,"
+                << "distance_to_ferry_km\n";
+
+    embeddedObjectGeneratedLog << "time_s,size_bytes\n";
+
+    serverTxLog << "time_s,packet_size_bytes\n";
+
+    clientRxLog << "time_s,packet_size_bytes,source_address\n";
+
+    mainObjectRxLog << "time_s,size_bytes\n";
+
+    embeddedObjectRxLog << "time_s,size_bytes\n";
+
+    pageReceivedLog << "simulation_time_s,page_load_ms,num_objects,num_bytes\n";
+}
+
 int
 main(int argc, char* argv[])
 {
+    create_csv_logs();
     std::string CSV_FILE_PATH = "scratch/ferry/van_to_vic.csv";
     int n = 10; // amount of user devices
     std::string TRACE_CSV_FILE_PATH = "scratch/ferry/backhaul_trace_BCFIOS.csv"; // path to the trace csv lives in processing folder on the repo
@@ -330,6 +370,13 @@ main(int argc, char* argv[])
     Simulator::Stop(Seconds(800));
 
     Simulator::Run();
+    satelliteLog.close();
+    embeddedObjectGeneratedLog.close();
+    serverTxLog.close();
+    clientRxLog.close();
+    mainObjectRxLog.close();
+    embeddedObjectRxLog.close();
+    pageReceivedLog.close();
     Simulator::Destroy();
 
 
