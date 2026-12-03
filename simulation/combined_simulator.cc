@@ -257,8 +257,8 @@ main(int argc, char* argv[])
     // this is a vibes-based satellite (for now)
     // this should be the main bottleneck between all the links
     PointToPointHelper sat;
-    sat.SetDeviceAttribute("DataRate", StringValue("100Mbps"));
-    sat.SetChannelAttribute("Delay", StringValue("100ms")); //latency between router and satellite
+    sat.SetDeviceAttribute("DataRate", StringValue("100Mbps")); // this is temporary and is overwritten later
+    sat.SetChannelAttribute("Delay", StringValue("40ms")); // latency between router and satellite; 40ms is rough average from starlink ping data
     NetDeviceContainer satDevs = sat.Install(apNode.Get(0), serverNode.Get(0)); //since apNode and serverNode are containers of 1 node, index into the container and grab the nodes, then connect them with a channel
 
     // pointers reference the existing devices in satDevs
@@ -320,7 +320,7 @@ main(int argc, char* argv[])
 
     // receiver: client part of video
     PacketSinkHelper sinkHelper("ns3::UdpSocketFactory", InetSocketAddress(gnIf.GetAddress(1), 5000));
-    auto sinkApps = sinkHelper.Install(groups[1]); // group of users delegated to watching videos
+    auto sinkApps = sinkHelper.Install(groups[0]); // group of users delegated to watching videos
     sinkApps.Start(Seconds(3.0));
     sinkApps.Stop(Seconds(900));
 
@@ -353,15 +353,22 @@ main(int argc, char* argv[])
     ThreeGppHttpClientHelper clientHelper(gnIf.GetAddress(1));
 
     // Install HTTP client
-    ApplicationContainer clientApps = clientHelper.Install(groups[0]); //group of users delegated to web browsing
-    Ptr<ThreeGppHttpClient> httpClient = clientApps.Get(0)->GetObject<ThreeGppHttpClient>();
+    ApplicationContainer clientApps = clientHelper.Install(groups[1]); //group of users delegated to web browsing
+    for (uint32_t i = 0; i < clientApps.GetN(); ++i)
+    {
+        Ptr<ThreeGppHttpClient> c = clientApps.Get(i)->GetObject<ThreeGppHttpClient>();
+        c->TraceConnectWithoutContext("RxMainObject", MakeCallback(&ClientMainObjectReceived));
+        c->TraceConnectWithoutContext("RxEmbeddedObject", MakeCallback(&ClientEmbeddedObjectReceived));
+        c->TraceConnectWithoutContext("Rx", MakeCallback(&ClientRx));
+        c->TraceConnectWithoutContext("RxPage", MakeCallback(&ClientPageReceived));
+    }
 
-    // Example of connecting to the trace sources
-    httpClient->TraceConnectWithoutContext("RxMainObject", MakeCallback(&ClientMainObjectReceived));
-    httpClient->TraceConnectWithoutContext("RxEmbeddedObject",
-                                           MakeCallback(&ClientEmbeddedObjectReceived));
-    httpClient->TraceConnectWithoutContext("Rx", MakeCallback(&ClientRx));
-    httpClient->TraceConnectWithoutContext("RxPage", MakeCallback(&ClientPageReceived));
+    for (uint32_t i = 0; i < clientApps.GetN(); ++i)
+    {
+        PointerValue v;
+        clientApps.Get(i)->GetObject<ThreeGppHttpClient>()->GetAttribute("Variables", v);
+        v.Get<ThreeGppHttpVariables>()->SetReadingTimeMean(Seconds(1));   // default is 30s
+    }
 
     // Stop browsing after given amount of seconds
     clientApps.Start(Seconds(3));    // wait for wifi association, any earlier packets get dropped
