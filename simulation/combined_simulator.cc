@@ -112,10 +112,12 @@ main(int argc, char* argv[])
 {
     create_csv_logs();
     std::string CSV_FILE_PATH = "scratch/ferry/van_to_vic.csv";
-    int n = 10; // amount of user devices
+    int n = 500; // amount of user devices
+    int simulation_time = 800; // in seconds
+    constexpr uint32_t nAps = 10; // number of on-board access points;
     std::string TRACE_CSV_FILE_PATH = "scratch/ferry/backhaul_trace_BCFIOS.csv"; // path to the trace csv lives in processing folder on the repo
-    double streamingRatio = 0.5; // percent of users that are streaming video content
-    double browsingRatio = 0.4; // percent of users that are performing browsing/"light" network usage
+    double streamingRatio = 0.0; // percent of users that are streaming video content
+    double browsingRatio = 0.9; // percent of users that are performing browsing/"light" network usage
     double notUsingRatio = 0.1; // percent of users with devices that are not using the Internet at any given time
     double internetUserTypePercentages[3] = { streamingRatio, browsingRatio, notUsingRatio };
     
@@ -127,10 +129,12 @@ main(int argc, char* argv[])
     LogComponentEnable("UdpEchoClientApplication", LOG_LEVEL_INFO);
     LogComponentEnable("UdpEchoServerApplication", LOG_LEVEL_INFO);
     LogComponentEnable("BCFerriesSim", (LogLevel)(LOG_PREFIX_FUNC | LOG_PREFIX_NODE | LOG_PREFIX_TIME | LOG_LEVEL_ALL));
-    LogComponentEnable("TgaxVideoTraffic", (LogLevel)(LOG_PREFIX_FUNC | LOG_PREFIX_NODE | LOG_PREFIX_TIME | LOG_LEVEL_INFO));
-    LogComponentEnable("PacketSink", (LogLevel)(LOG_PREFIX_FUNC | LOG_PREFIX_NODE | LOG_PREFIX_TIME | LOG_LEVEL_INFO));
-    LogComponentEnable("ThreeGppHttpClient", (LogLevel)(LOG_PREFIX_FUNC | LOG_PREFIX_NODE | LOG_PREFIX_TIME | LOG_LEVEL_ALL));
-    LogComponentEnable("ThreeGppHttpServer", (LogLevel)(LOG_PREFIX_FUNC | LOG_PREFIX_NODE | LOG_PREFIX_TIME | LOG_LEVEL_ALL));
+
+    // per-packet / per-event logging
+    // LogComponentEnable("TgaxVideoTraffic", (LogLevel)(LOG_PREFIX_FUNC | LOG_PREFIX_NODE | LOG_PREFIX_TIME | LOG_LEVEL_INFO));
+    // LogComponentEnable("PacketSink", (LogLevel)(LOG_PREFIX_FUNC | LOG_PREFIX_NODE | LOG_PREFIX_TIME | LOG_LEVEL_INFO));
+    // LogComponentEnable("ThreeGppHttpClient", (LogLevel)(LOG_PREFIX_FUNC | LOG_PREFIX_NODE | LOG_PREFIX_TIME | LOG_LEVEL_ALL));
+    // LogComponentEnable("ThreeGppHttpServer", (LogLevel)(LOG_PREFIX_FUNC | LOG_PREFIX_NODE | LOG_PREFIX_TIME | LOG_LEVEL_ALL));
 
     NodeContainer ferry;
     ferry.Create(1); // Create ferry node
@@ -180,18 +184,26 @@ main(int argc, char* argv[])
     NodeContainer staNode, apNode, serverNode, groundStationNode;
     staNode.Create(n); // container of (multiple) user nodes
 
+    // hand users to APs round-robin (user i -> AP i % nAps)
+    NodeContainer apUsers[nAps];
+    for (int i = 0; i < n; ++i) {
+        apUsers[i % nAps].Add(staNode.Get(i));
+    }
+
     NodeContainer groups[3]; 
     StratifyNodes(internetUserTypePercentages, 3, staNode, groups);
 
-    apNode.Create(1); // represents on-board access point (AP)
+    apNode.Create(nAps); // now one AP per slice of users
+    NodeContainer coreNode; // core router: connects to every AP, and to satellite
+    coreNode.Create(1);
     serverNode.Create(1); // represents a satellite
     groundStationNode.Create(1); // represents a Starlink/LEO ground station
     
     // fixed spots on the boat, relative to the boat's center.
     // list allocator hands them out in install order: router first, then user
     Ptr<ListPositionAllocator> onFerry = CreateObject<ListPositionAllocator>();
-    onFerry->Add(Vector(0, 0, 3));   // router/dish up on the cabin roof (vibes, do we even want this) (realistically there would be multiple routers, on different floors of the ferry?)
-    onFerry->Add(Vector(4, 0, 1));   // user 4 m away on deck (this is also vibes)
+    onFerry->Add(Vector(0, 0, 3));   // one router (mostly for example)
+    onFerry->Add(Vector(4, 0, 1));   // user 4 m away on deck
 
     GroupMobilityHelper ferryMobility;
     ferryMobility.SetReferenceMobilityModel(fM);
@@ -243,15 +255,21 @@ main(int argc, char* argv[])
     // segment 1: wifi (user device <-> router)
     WifiHelper wifi;
     wifi.SetStandard(WIFI_STANDARD_80211ac);
-    YansWifiChannelHelper chan = YansWifiChannelHelper::Default();
-    YansWifiPhyHelper phy;
-    phy.SetChannel(chan.Create());
-    Ssid ssid("home");
-    WifiMacHelper mac;
-    mac.SetType("ns3::StaWifiMac", "Ssid", SsidValue(ssid));
-    NetDeviceContainer staDev = wifi.Install(phy, mac, staNode);
-    mac.SetType("ns3::ApWifiMac", "Ssid", SsidValue(ssid));
-    NetDeviceContainer apWifiDev = wifi.Install(phy, mac, apNode);
+
+    // each AP gets its own channel + SSID
+    NetDeviceContainer staDev[nAps], apWifiDev[nAps];   //one container per AP
+    for (uint32_t a = 0; a < nAps; ++a)
+    {
+        YansWifiChannelHelper chan = YansWifiChannelHelper::Default();   //own channel for this AP
+        YansWifiPhyHelper phy;
+        phy.SetChannel(chan.Create());
+        Ssid ssid("ferry-ap" + std::to_string(a));       // own SSID for this AP
+        WifiMacHelper mac;
+        mac.SetType("ns3::StaWifiMac", "Ssid", SsidValue(ssid));
+        staDev[a] = wifi.Install(phy, mac, apUsers[a]);  //only this AP's users
+        mac.SetType("ns3::ApWifiMac", "Ssid", SsidValue(ssid));
+        apWifiDev[a] = wifi.Install(phy, mac, apNode.Get(a));
+    }
 
     // segment 2: "satellite" (router <-> server)
     // this is a vibes-based satellite (for now)
@@ -259,7 +277,7 @@ main(int argc, char* argv[])
     PointToPointHelper sat;
     sat.SetDeviceAttribute("DataRate", StringValue("100Mbps")); // this is temporary and is overwritten later
     sat.SetChannelAttribute("Delay", StringValue("40ms")); // latency between router and satellite; 40ms is rough average from starlink ping data
-    NetDeviceContainer satDevs = sat.Install(apNode.Get(0), serverNode.Get(0)); //since apNode and serverNode are containers of 1 node, index into the container and grab the nodes, then connect them with a channel
+    NetDeviceContainer satDevs = sat.Install(coreNode.Get(0), serverNode.Get(0)); // the satellite link starts at core router
 
     // pointers reference the existing devices in satDevs
     // backhaul links constrain the network based on the measured throughput traces and update with simulation time
@@ -282,15 +300,35 @@ main(int argc, char* argv[])
     gn.SetChannelAttribute("Delay", StringValue("10ms")); //latency between satellite and groundnode
     NetDeviceContainer gnDevs = gn.Install(serverNode.Get(0), groundStationNode.Get(0)); //since apNode and serverNode are containers of 1 node, index into the container and grab the nodes, then connect them with a channel
 
+    // each AP to the core router over LAN
+    PointToPointHelper lan;                                      
+    lan.SetDeviceAttribute("DataRate", StringValue("10Gbps"));    
+    lan.SetChannelAttribute("Delay", StringValue("50us"));      
+    NetDeviceContainer lanDev[nAps];                          
+
+    for (uint32_t a = 0; a < nAps; ++a) { 
+        lanDev[a] = lan.Install(apNode.Get(a), coreNode.Get(0)); 
+    }
+
     // stack + three subnets, one per link
     InternetStackHelper stack;
     stack.Install(staNode); stack.Install(apNode); stack.Install(serverNode); stack.Install(groundStationNode);
+    stack.Install(coreNode);
 
     Ipv4AddressHelper addr;
     
-    addr.SetBase("10.1.1.0", "255.255.255.0"); // subnet for the user devices and router; room for 256 addresses
-    Ipv4InterfaceContainer staIf = addr.Assign(staDev); // assign to user devices
-    addr.Assign(apWifiDev); // assign next free address in same subnet to router (-1 address)
+    // one /24 per AP for its users + the AP (10.10.1.0, 10.10.2.0, ...) and one /24 per AP<->core link (10.20.1.0, ...)
+    for (uint32_t a = 0; a < nAps; ++a)
+    {
+        std::ostringstream wifiNet, lanNet;
+        wifiNet << "10.10." << a + 1 << ".0";
+        lanNet << "10.20." << a + 1 << ".0";
+        addr.SetBase(wifiNet.str().c_str(), "255.255.255.0");
+        addr.Assign(staDev[a]);                                                       // this AP's users
+        addr.Assign(apWifiDev[a]);                                                    // the AP
+        addr.SetBase(lanNet.str().c_str(), "255.255.255.0");                          
+        addr.Assign(lanDev[a]);                                                       // AP <-> core link
+    }
 
     addr.SetBase("10.1.2.0", "255.255.255.0"); // start a new subnet
     Ipv4InterfaceContainer srvIf = addr.Assign(satDevs); // assign to router and satellite
@@ -298,8 +336,7 @@ main(int argc, char* argv[])
     addr.SetBase("10.1.3.0", "255.255.255.0"); // third subnet for the satellite <-> ground link
     Ipv4InterfaceContainer gnIf = addr.Assign(gnDevs); // index 0 = satellite side, index 1 = ground side
 
-    Ipv4GlobalRoutingHelper::PopulateRoutingTables();   // lets the AP forward between subnets
-    
+    Ipv4GlobalRoutingHelper::PopulateRoutingTables();   // lets the AP forward between subnets    
 
     // Network usage assumptions:
     // # of people on board ferry: QoNW capacity: 1,332, Spirits capacity: 2,100, so range of 1 (theoretical) - 2,100 with a rough rough avg of 1,715 [citation]
@@ -310,22 +347,29 @@ main(int argc, char* argv[])
 
     // Video streaming simulation set-up:
 
-    // Configure video application with BV3 (6 Mbps) profile
-    ApplicationHelper sourceHelper(TgaxVideoTraffic::GetTypeId());
-    sourceHelper.SetAttribute("Protocol", TypeIdValue(UdpSocketFactory::GetTypeId()));
-    sourceHelper.SetAttribute("Remote", AddressValue(InetSocketAddress(Ipv4Address("10.0.0.2"), 5000)));
-    sourceHelper.SetAttribute("TrafficModelClassIdentifier", StringValue("BV3"));
+    // sources:
+    for (uint32_t i = 0; i < groups[0].GetN(); ++i)
+    {
+        Ipv4Address userIp = groups[0].Get(i)->GetObject<Ipv4>()->GetAddress(1, 0).GetLocal(); // interface 1 = wifi
+        ApplicationHelper sourceHelper(TgaxVideoTraffic::GetTypeId());
+        sourceHelper.SetAttribute("Protocol", TypeIdValue(UdpSocketFactory::GetTypeId()));
+        sourceHelper.SetAttribute("Remote", AddressValue(InetSocketAddress(userIp, 5000)));
 
-    // source: server part of video
-    auto sourceApps = sourceHelper.Install(groundStationNode.Get(0));
-    sourceApps.Start(Seconds(1.0));
-    sourceApps.Stop(Seconds(900));
+        sourceHelper.SetAttribute("TrafficModelClassIdentifier", StringValue("Custom"));
+        sourceHelper.SetAttribute("CustomVideoBitRate", DataRateValue(DataRate("500Kbps")));
+        sourceHelper.SetAttribute("CustomFrameSizeScale", DoubleValue(3475.0 * 0.5)); 
 
-    // receiver: client part of video
-    PacketSinkHelper sinkHelper("ns3::UdpSocketFactory", InetSocketAddress(gnIf.GetAddress(1), 5000));
-    auto sinkApps = sinkHelper.Install(groups[0]); // group of users delegated to watching videos
-    sinkApps.Start(Seconds(3.0));
-    sinkApps.Stop(Seconds(900));
+        auto sourceApps = sourceHelper.Install(groundStationNode.Get(0));
+        sourceApps.Start(Seconds(5.0 + 30.0 * i / groups[0].GetN()));   // staggered starts
+        sourceApps.Stop(Seconds(simulation_time));
+    }
+
+    // receivers: bound to "any address" on the user itself
+    
+    PacketSinkHelper sinkHelper("ns3::UdpSocketFactory", InetSocketAddress(Ipv4Address::GetAny(), 5000));
+    auto sinkApps = sinkHelper.Install(groups[0]);
+    sinkApps.Start(Seconds(15.0));
+    sinkApps.Stop(Seconds(simulation_time));
 
     // HTTP: web browsing traffic simulation:
     // note: both server and client need to share the same address
@@ -370,14 +414,13 @@ main(int argc, char* argv[])
     {
         PointerValue v;
         clientApps.Get(i)->GetObject<ThreeGppHttpClient>()->GetAttribute("Variables", v);
-        v.Get<ThreeGppHttpVariables>()->SetReadingTimeMean(Seconds(1));   // default is 30s
+        v.Get<ThreeGppHttpVariables>()->SetReadingTimeMean(Seconds(30));  
     }
 
-    // Stop browsing after given amount of seconds
-    clientApps.Start(Seconds(3));    // wait for wifi association, any earlier packets get dropped
-    clientApps.Stop(Seconds(800));
+    clientApps.Start(Seconds(10));
+    clientApps.Stop(Seconds(simulation_time));
 
-    Simulator::Stop(Seconds(800));
+    Simulator::Stop(Seconds(simulation_time));
 
     Simulator::Run();
     satelliteLog.close();
