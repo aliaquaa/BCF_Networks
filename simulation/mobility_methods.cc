@@ -127,6 +127,7 @@ void LoadBackhaulTrace(const std::string& filename,
 
         double timeSeconds = std::stod(timeStr);
         double throughputMbps = std::stod(throughputStr);
+        double latencyMs = std::stod(latencyStr);
 
         // Convert Mbps to bits per second
         uint64_t rateBps =
