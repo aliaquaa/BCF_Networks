@@ -25,7 +25,8 @@ void PrintFerryPosition(ns3::Ptr<ns3::Node> node);
  **/
 void LoadBackhaulTrace(const std::string& filename,
                        ns3::Ptr<ns3::PointToPointNetDevice> routerDevice,
-                       ns3::Ptr<ns3::PointToPointNetDevice> serverDevice);
+                       ns3::Ptr<ns3::PointToPointNetDevice> serverDevice,
+                       ns3::Ptr<ns3::PointToPointChannel> channel);
 
 
 #endif // FERRY_MOBILITY_H

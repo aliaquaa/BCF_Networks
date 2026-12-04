@@ -86,7 +86,8 @@ PrintFerryPosition(Ptr<Node> node)
 // NOTE: the first trace doesn't begin until time 1248 in the track
 void LoadBackhaulTrace(const std::string& filename,
                        ns3::Ptr<ns3::PointToPointNetDevice> routerDevice,
-                       ns3::Ptr<ns3::PointToPointNetDevice> serverDevice)
+                       ns3::Ptr<ns3::PointToPointNetDevice> serverDevice,
+                       ns3::Ptr<ns3::PointToPointChannel> channel) // updated with latency)
 {
     std::ifstream file(filename);
 
@@ -109,11 +110,13 @@ void LoadBackhaulTrace(const std::string& filename,
         std::string timeStr;
         std::string direction; // up or down
         std::string throughputStr;
+        std::string latencyStr;
 
-        // Read only the first three columns
+        // Read only the 4 columns
         std::getline(ss, timeStr, ',');
         std::getline(ss, direction, ',');
         std::getline(ss, throughputStr, ',');
+        std::getline(ss, latencyStr, ','); 
 
         if (timeStr.empty() ||
             direction.empty() ||
@@ -131,15 +134,19 @@ void LoadBackhaulTrace(const std::string& filename,
 
         DataRate rate(rateBps);
 
+        Time delay = MilliSeconds(latencyMs);
+
         if (direction == "upload")
         {
             // Ferry access point -> Internet server
             Simulator::Schedule(
                 Seconds(timeSeconds),
-                [routerDevice, rate]()
+                [routerDevice, rate, channel, delay]()
                 {
                     routerDevice->SetDataRate(rate); // set the datarate based on trace
-                    // prints the update
+                    channel->SetAttribute( // latency updates
+                    "Delay",
+                    TimeValue(delay));
                     std::cout << "[ferry access point DataRate Update] "
                             << Simulator::Now().GetSeconds() << " s"
                             << " | UPLOAD at AP"

@@ -266,11 +266,14 @@ main(int argc, char* argv[])
     Ptr<PointToPointNetDevice> apBackhaulDevice = DynamicCast<PointToPointNetDevice>(satDevs.Get(0)); // the backhaul interface attached to the onboard AP
     Ptr<PointToPointNetDevice> serverDevice = DynamicCast<PointToPointNetDevice>(satDevs.Get(1)); // the backhaul interface attached to the remote server
 
+    Ptr<PointToPointChannel> backhaulChannel = DynamicCast<PointToPointChannel>(apBackhaulDevice->GetChannel()); // channel whos latency will be changed over time
+
     // load measured backhaul throughput traces and schedule DataRate updates on the backhaul devices throughout the simulation
     LoadBackhaulTrace(
     TRACE_CSV_FILE_PATH,
     apBackhaulDevice,
-    serverDevice
+    serverDevice,
+    backhaulChannel
     );
 
     // segment 3: groundnode to satellite link
