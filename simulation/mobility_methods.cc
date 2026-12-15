@@ -84,10 +84,11 @@ PrintFerryPosition(Ptr<Node> node)
 // the CSV is expected to contain time, direction and throughput columns
 // each measurement is scheduled as an ns-3 simulation event so that the link DataRate changes at the corresponding simulation time
 // NOTE: the first trace doesn't begin until time 1248 in the track
-void LoadBackhaulTrace(const std::string& filename,
-                       ns3::Ptr<ns3::PointToPointNetDevice> routerDevice,
-                       ns3::Ptr<ns3::PointToPointNetDevice> serverDevice,
-                       ns3::Ptr<ns3::PointToPointChannel> channel) // updated with latency)
+void LoadBackhaulTrace(
+    const std::string& filename,
+    Ptr<PointToPointNetDevice> routerDevice,
+    Ptr<PointToPointNetDevice> serverDevice,
+    Ptr<PointToPointChannel> channel)
 {
     std::ifstream file(filename);
 
@@ -108,72 +109,106 @@ void LoadBackhaulTrace(const std::string& filename,
         std::stringstream ss(line);
 
         std::string timeStr;
-        std::string direction; // up or down
+        std::string direction;
         std::string throughputStr;
         std::string latencyStr;
 
-        // Read only the 4 columns
+        // Read CSV columns
         std::getline(ss, timeStr, ',');
         std::getline(ss, direction, ',');
         std::getline(ss, throughputStr, ',');
-        std::getline(ss, latencyStr, ','); 
+        std::getline(ss, latencyStr, ',');
 
-        if (timeStr.empty() ||
-            direction.empty() ||
-            throughputStr.empty())
+        // Time is required for scheduling
+        if (timeStr.empty())
         {
             continue;
         }
 
         double timeSeconds = std::stod(timeStr);
-        double throughputMbps = std::stod(throughputStr);
-        double latencyMs = std::stod(latencyStr);
 
-        // Convert Mbps to bits per second
-        uint64_t rateBps =
-            static_cast<uint64_t>(throughputMbps * 1e6);
+        // ----------------------------------
+        // LATENCY UPDATE
+        // Independent of throughput
+        // ----------------------------------
 
-        DataRate rate(rateBps);
-
-        Time delay = MilliSeconds(latencyMs);
-
-        if (direction == "upload")
+        if (!latencyStr.empty())
         {
-            // Ferry access point -> Internet server
+            double latencyMs = std::stod(latencyStr);
+
+            Time delay = MilliSeconds(latencyMs);
+
             Simulator::Schedule(
                 Seconds(timeSeconds),
-                [routerDevice, rate, channel, delay]()
+                [channel, delay]()
                 {
-                    routerDevice->SetDataRate(rate); // set the datarate based on trace
-                    channel->SetAttribute( // latency updates
-                    "Delay",
-                    TimeValue(delay));
-                    std::cout << "[ferry access point DataRate Update] "
-                            << Simulator::Now().GetSeconds() << " s"
-                            << " | UPLOAD at AP"
-                            << " | DataRate = "
-                            << rate.GetBitRate() / 1e6
-                            << " Mbps"
-                            << std::endl;
+                    channel->SetAttribute(
+                        "Delay",
+                        TimeValue(delay)
+                    );
+
+                    std::cout << "[Latency Update] "
+                              << Simulator::Now().GetSeconds()
+                              << " s | Delay = "
+                              << delay.GetMilliSeconds()
+                              << " ms"
+                              << std::endl;
                 });
         }
-        else if (direction == "download")
-        {
-            // Internet server -> ferry router/ap
-            Simulator::Schedule(
-                Seconds(timeSeconds),
-                [serverDevice, rate]()
-                {
-                    serverDevice->SetDataRate(rate);
 
-                    std::cout << "[ServerDevice DataRate Update] "
-                            << Simulator::Now().GetSeconds() << " s"
-                            << " | DOWNLOAD at server"
+        // ----------------------------------
+        // THROUGHPUT UPDATE
+        // Independent of latency
+        // ----------------------------------
+
+        if (!throughputStr.empty() && !direction.empty())
+        {
+            double throughputMbps = std::stod(throughputStr);
+
+            // Convert Mbps to bits per second
+            uint64_t rateBps =
+                static_cast<uint64_t>(throughputMbps * 1e6);
+
+            DataRate rate(rateBps);
+
+            if (direction == "upload")
+            {
+                // Ferry access point -> Internet server
+                Simulator::Schedule(
+                    Seconds(timeSeconds),
+                    [routerDevice, rate]()
+                    {
+                        routerDevice->SetDataRate(rate);
+
+                        std::cout
+                            << "[Ferry AP DataRate Update] "
+                            << Simulator::Now().GetSeconds()
+                            << " s | UPLOAD"
                             << " | DataRate = "
                             << rate.GetBitRate() / 1e6
                             << " Mbps"
                             << std::endl;
-                });
+                    });
+            }
+            else if (direction == "download")
+            {
+                // Internet server -> ferry access point
+                Simulator::Schedule(
+                    Seconds(timeSeconds),
+                    [serverDevice, rate]()
+                    {
+                        serverDevice->SetDataRate(rate);
+
+                        std::cout
+                            << "[Server DataRate Update] "
+                            << Simulator::Now().GetSeconds()
+                            << " s | DOWNLOAD"
+                            << " | DataRate = "
+                            << rate.GetBitRate() / 1e6
+                            << " Mbps"
+                            << std::endl;
+                    });
+            }
         }
     }
 
